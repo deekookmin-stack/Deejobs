@@ -6,8 +6,8 @@ NAV_Y = 2170
 BATCH = 40
 COLS = ["Road","Concrete","Paving","Brick","Slate","Sand","Soil",
         "Grass","Moss","Lavender","Blossom","Snow","Water","Eraser"]
-NOM = {"Road":(178,178,186),"Concrete":(210,210,208),"Paving":(226,210,172),"Brick":(214,85,64),
-       "Slate":(90,96,98),"Sand":(236,225,196),"Soil":(124,90,66),"Grass":(179,200,157),"Moss":(128,152,106),
+NOM = {"Road":(178,178,186),"Concrete":(188,188,187),"Paving":(226,210,172),"Brick":(214,85,64),
+       "Slate":(82,86,90),"Sand":(236,225,196),"Soil":(124,90,66),"Grass":(179,200,157),"Moss":(128,152,106),
        "Lavender":(200,184,218),"Blossom":(236,210,215),"Snow":(241,244,247),"Water":(166,203,211)}
 PROG = os.path.expanduser("~/.mp_prog")
 
@@ -159,7 +159,7 @@ def pick(name, draw_y):
     tap(x, y, 0.6)
 
 def parse(txt):
-    cfg = dict(pause="0.25", name="", size="0", base="")
+    cfg = dict(pause="0.25", name="", size="0", base="", skip="", twice="")
     tiles = []; cur = None
     for ln in txt.splitlines():
         ln = ln.split("#")[0].strip()
@@ -256,24 +256,17 @@ def job(code, resume):
     txt = subprocess.run(["curl", "-fsSL", url], capture_output=True).stdout.decode("utf8", "ignore")
     if not txt: die("download failed: " + url)
     cfg, tiles = parse(txt)
-    n = len(tiles)
-    gs = [0] * n; ge = [n] * n
-    for k in range(n):
-        gs[k] = k if k == 0 or tiles[k][0] != tiles[k-1][0] else gs[k-1]
-    for k in range(n - 1, -1, -1):
-        ge[k] = k + 1 if k == n - 1 or tiles[k][0] != tiles[k+1][0] else ge[k+1]
     pause = max(0.25, float(cfg["pause"]))
     size = int(cfg["size"])
     start = 0
     if resume and os.path.exists(PROG):
         c, v = open(PROG).read().split()
         if c == code: start = int(v)
-    if start >= n: die("nothing left to paint")
     m, px = measure(current_band()); s0 = m[2]
     gn, conf = grid_n(px, m)
     if size == 0:
         size = int(round(gn)); print("job has no size, using the measured", size)
-    elif conf >= 15 and abs(gn - size) > 1.2:
+    elif conf >= 15 and abs(gn - size) > 2.5:
         die("the map on screen has about %.0f tiles per side, but this job is for %d. Nothing was painted." % (gn, size))
     elif conf < 15:
         print("warning: could not verify the tile count (measured %.1f)" % gn)
@@ -288,6 +281,27 @@ def job(code, resume):
         print("plot looks %d%% %s" % (100 * near // (size * size), base))
         if near < 0.6 * size * size:
             die("this job needs the whole plot filled with %s first. Nothing was painted." % base)
+    if cfg["skip"] == "painted":
+        cvv = {}
+        for col, r, c in tiles:
+            if (r, c) not in cvv:
+                x, y = tile_pt(m, r, c, size)
+                v = [px(x + dx, y + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)]
+                cvv[(r, c)] = tuple(sorted(p[k] for p in v)[4] for k in range(3))
+        qc = Counter((v[0] // 6, v[1] // 6, v[2] // 6) for v in cvv.values()).most_common(1)[0][0]
+        blank = (qc[0] * 6 + 3, qc[1] * 6 + 3, qc[2] * 6 + 3)
+        if min(blank) < 215 or max(blank) - min(blank) > 14: die("cannot find the colour of blank tiles on the screen")
+        keep = [t for t in tiles if sum(abs(cvv[(t[1], t[2])][k] - blank[k]) for k in range(3)) <= 30]
+        print("blank tiles to paint: %d of %d (the rest are already painted and are left alone)" % (len(keep), len(cvv)))
+        tiles = keep; start = 0
+    n = len(tiles)
+    if n == 0: die("nothing left to paint")
+    gs = [0] * n; ge = [n] * n
+    for k in range(n):
+        gs[k] = k if k == 0 or tiles[k][0] != tiles[k-1][0] else gs[k-1]
+    for k in range(n - 1, -1, -1):
+        ge[k] = k + 1 if k == n - 1 or tiles[k][0] != tiles[k+1][0] else ge[k+1]
+    if start >= n: die("nothing left to paint")
     d = find("Draw")
     if not d: die("Draw button not found: open the Ground tab")
     tap(d[0], d[1], 0.6)
@@ -323,6 +337,14 @@ def job(code, resume):
             group = [(tiles[k][1], tiles[k][2]) for k in range(gs[i - 1], ge[i - 1])]
             m = repair(group, col, s0, pause, size)
             m, px = measure(current_band())
+    for kp, col in enumerate([x.strip().capitalize() for x in cfg["twice"].split(",") if x.strip()]):
+        pts = [tile_pt(m, r, c, size) for cc, r, c in tiles if cc == col]
+        if pts:
+            print("second pass for %s: %d tiles" % (col, len(pts)))
+            pick(col, d[1])
+            off = jitter(m, size, kp % 3)
+            for k in range(0, len(pts), BATCH): batch(pts[k:k + BATCH], pause, off)
+            time.sleep(0.5); m, px = measure(current_band())
     left = verify_all(tiles, s0, pause, d[1], size, base)
     print("finished" if left == 0 else "finished, but %d tiles are still wrong" % left)
     print("Now check the map and tap Save city yourself")
