@@ -159,7 +159,7 @@ def pick(name, draw_y):
     tap(x, y, 0.6)
 
 def parse(txt):
-    cfg = dict(pause="0.25", name="", size="0")
+    cfg = dict(pause="0.25", name="", size="0", base="")
     tiles = []; cur = None
     for ln in txt.splitlines():
         ln = ln.split("#")[0].strip()
@@ -213,9 +213,12 @@ def repair(group, col, s0, pause, size):
         for k in range(0, len(pts), BATCH): batch(pts[k:k + BATCH], pause, off)
         time.sleep(0.5)
 
-def verify_all(tiles, s0, pause, draw_y, size):
+def verify_all(tiles, s0, pause, draw_y, size, base=""):
     exp = {}
     for col, r, c in tiles: exp[(r, c)] = col
+    if base:
+        for r in range(size):
+            for c in range(size): exp.setdefault((r, c), base)
     dist = lambda a, b: sum(abs(a[k] - b[k]) for k in range(3))
     for rnd in range(4):
         m, px = measure(current_band())
@@ -274,6 +277,17 @@ def job(code, resume):
         die("the map on screen has about %.0f tiles per side, but this job is for %d. Nothing was painted." % (gn, size))
     elif conf < 15:
         print("warning: could not verify the tile count (measured %.1f)" % gn)
+    base = cfg["base"].capitalize()
+    if base and base not in NOM: die("unknown base colour: " + base)
+    if base and start == 0:
+        near = 0
+        for r in range(size):
+            for c in range(size):
+                x, y = tile_pt(m, r, c, size); p = px(x, y)
+                if sum(abs(p[k] - NOM[base][k]) for k in range(3)) < 120: near += 1
+        print("plot looks %d%% %s" % (100 * near // (size * size), base))
+        if near < 0.6 * size * size:
+            die("this job needs the whole plot filled with %s first. Nothing was painted." % base)
     d = find("Draw")
     if not d: die("Draw button not found: open the Ground tab")
     tap(d[0], d[1], 0.6)
@@ -309,7 +323,7 @@ def job(code, resume):
             group = [(tiles[k][1], tiles[k][2]) for k in range(gs[i - 1], ge[i - 1])]
             m = repair(group, col, s0, pause, size)
             m, px = measure(current_band())
-    left = verify_all(tiles, s0, pause, d[1], size)
+    left = verify_all(tiles, s0, pause, d[1], size, base)
     print("finished" if left == 0 else "finished, but %d tiles are still wrong" % left)
     print("Now check the map and tap Save city yourself")
 
