@@ -4,6 +4,7 @@ skip=painted
 twice=Snow,Snow
 mode=fill-blank
 pause=0.25
+@needs_new_mp
 Water
 0.0-3
 0.7-18

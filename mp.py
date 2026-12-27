@@ -164,6 +164,8 @@ def parse(txt):
     for ln in txt.splitlines():
         ln = ln.split("#")[0].strip()
         if not ln: continue
+        if ln.startswith("@"):
+            cfg[ln[1:]] = "1"; continue
         if re.match(r"^[a-z_]+=", ln):
             k, v = ln.split("=", 1); cfg[k] = v.strip(); continue
         m = re.match(r"^(\d+)\.(\d+)(?:-(\d+))?$", ln)
@@ -251,7 +253,7 @@ def verify_all(tiles, s0, pause, draw_y, size, base=""):
             for k in range(0, len(pts), BATCH): batch(pts[k:k + BATCH], pause, off)
         time.sleep(0.5)
 
-def job(code, resume):
+def job(code, resume, dry=False):
     url = "https://raw.githubusercontent.com/%s/%s/%s.txt" % (REPO, BRANCH, code)
     txt = subprocess.run(["curl", "-fsSL", url], capture_output=True).stdout.decode("utf8", "ignore")
     if not txt: die("download failed: " + url)
@@ -296,6 +298,9 @@ def job(code, resume):
         tiles = keep; start = 0
     n = len(tiles)
     if n == 0: die("nothing left to paint")
+    if dry:
+        print("plan:", ", ".join("%s %d" % kv for kv in Counter(t[0] for t in tiles).most_common()))
+        print("plan only: no taps were made"); return
     gs = [0] * n; ge = [n] * n
     for k in range(n):
         gs[k] = k if k == 0 or tiles[k][0] != tiles[k-1][0] else gs[k-1]
@@ -350,7 +355,7 @@ def job(code, resume):
     print("Now check the map and tap Save city yourself")
 
 a = sys.argv[1:]
-if not a: die("commands: map | grid | find NAME | tap R C [Colour] | job CODE [resume]")
+if not a: die("commands: map | grid | plan CODE | find NAME | tap R C [Colour] | job CODE [resume]")
 if a[0] == "map":
     m, px = measure(current_band()); print("left=%d top=%d size=%.1f" % m)
 elif a[0] == "grid":
@@ -366,3 +371,4 @@ elif a[0] == "tap":
         pick(a[3].capitalize(), d[1])
     x, y = tile_pt(m, r, c, size); print("map has %d tiles per side; tapping %d,%d" % (size, x, y)); tap(x, y)
 elif a[0] == "job": job(a[1], "resume" in a[2:])
+elif a[0] == "plan": job(a[1], False, True)
