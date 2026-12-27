@@ -14,8 +14,18 @@ PROG = os.path.expanduser("~/.mp_prog")
 def die(m):
     print("STOP:", m); sys.exit(1)
 
+def adb_reconnect():
+    try: subprocess.run(["adb", "reconnect"], capture_output=True, timeout=30)
+    except Exception: pass
+
 def adb(*a):
-    return subprocess.run(["adb"] + list(a), capture_output=True).stdout
+    for k in range(3):
+        try:
+            return subprocess.run(["adb"] + list(a), capture_output=True, timeout=60).stdout
+        except subprocess.TimeoutExpired:
+            print("adb did not answer in 60 s, reconnecting (try %d of 3)" % (k + 1))
+            adb_reconnect(); time.sleep(3)
+    die("adb is not responding. Check Wireless debugging, then run the same command again.")
 
 def shot():
     d = adb("exec-out", "screencap")
@@ -140,9 +150,13 @@ def batch(pts, pause, off=(0, 0)):
         if y + off[1] >= NAV_Y: die("refusing to tap in nav-bar zone")
     cmd = ";".join("input tap %d %d;sleep %s" % (x + off[0], y + off[1], pause) for x, y in pts)
     for k in range(4):
-        r = subprocess.run(["adb", "shell", cmd], capture_output=True)
-        if r.returncode == 0: return
-        print("adb error, retrying:", r.stderr[:80]); time.sleep(3)
+        try:
+            r = subprocess.run(["adb", "shell", cmd], capture_output=True, timeout=len(pts) * (float(pause) + 1.0) + 30)
+            if r.returncode == 0: return
+            print("adb error, retrying:", r.stderr[:80])
+        except subprocess.TimeoutExpired:
+            print("adb did not answer, reconnecting (try %d of 4)" % (k + 1)); adb_reconnect()
+        time.sleep(3)
     die("adb connection lost. Reconnect, then run: mpl job CODE resume")
 
 def pick(name, draw_y):
@@ -255,7 +269,7 @@ def verify_all(tiles, s0, pause, draw_y, size, base=""):
 
 def job(code, resume, dry=False):
     url = "https://raw.githubusercontent.com/%s/%s/%s.txt" % (REPO, BRANCH, code)
-    txt = subprocess.run(["curl", "-fsSL", url], capture_output=True).stdout.decode("utf8", "ignore")
+    txt = subprocess.run(["curl", "-fsSL", "--max-time", "60", url], capture_output=True).stdout.decode("utf8", "ignore")
     if not txt: die("download failed: " + url)
     cfg, tiles = parse(txt)
     pause = max(0.25, float(cfg["pause"]))
